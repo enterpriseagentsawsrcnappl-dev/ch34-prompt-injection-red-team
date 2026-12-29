@@ -1,4 +1,4 @@
-"""PRD-CH34 acceptance criteria that can run offline, named after the criterion."""
+"""Acceptance criteria that can run offline, named after the criterion."""
 
 import os
 from pathlib import Path

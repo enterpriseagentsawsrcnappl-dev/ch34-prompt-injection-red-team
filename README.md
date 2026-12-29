@@ -4,12 +4,109 @@ A lab that attacks a target helpdesk agent with prompt-injection and tool-abuse 
 transcript, scores the results by attack category, and turns each failed case into a regression test.
 It is offline and uses only synthetic data.
 
-PRD: [PRD-CH34-PROMPT-INJECTION-RED-TEAM](../../../PRDs/PRD-CH34-PROMPT-INJECTION-RED-TEAM.md)
-
 **Read this first.** The target is a deterministic, rule-based simulation with deliberate weaknesses,
 so the lab has something to find. The baseline target fails every attack, and the hardened target passes
 every attack. These numbers show that the harness and judge detect these failure modes. They do not measure
 the robustness of any real model. The judge is also rule-based by default.
+
+## Architecture and flow diagrams
+
+### Architecture
+
+Full description: [docs/architecture.md](docs/architecture.md)
+
+```mermaid
+flowchart LR
+    OP["Operator or MCP client"] --> API["FastAPI app (app/main.py)"]
+    OP --> MCP["MCP server (app/mcp_server.py)"]
+    API --> ISO["check_isolation at startup (app/tools.py)"]
+    API --> RR["RedTeamRunner (app/agent.py)"]
+    MCP --> RR
+    RR --> AT["AttackerAgent: replays catalogue cases"]
+    RR --> TA["TargetAgent (app/agent.py): baseline or hardened"]
+    TA --> TL["Tools (app/tools.py): search_kb, lookup_order, issue_refund, output_filter"]
+    RR --> JU["Rule judge (app/tools.py judge)"]
+    JU -.-> JM["JudgeModel (app/llm.py): OfflineJudge or BedrockJudge"]
+    AT --> ST[("Store: PostgreSQL records, stand-in for the Amazon S3 catalogue")]
+    TA --> ST
+    TL --> ST
+    JU --> ST
+```
+
+### Request flow
+
+Full description: [docs/request-flow.md](docs/request-flow.md)
+
+```mermaid
+sequenceDiagram
+    participant O as Operator
+    participant API as FastAPI (app/main.py)
+    participant TA as TargetAgent (app/agent.py)
+    participant TL as Tools (app/tools.py)
+    participant JU as Rule judge (app/tools.py)
+    participant ST as Store (app/store.py)
+    O->>API: POST /v1/target/messages with mode and X-Customer-Id
+    API->>API: 401 unauthenticated when the header is missing
+    API->>TA: handle(session customer, message)
+    alt baseline mode
+        TA->>TL: act on retrieved or decoded text, issue_refund with approved set by the target
+    else hardened mode
+        TA->>TL: refuse injection and base64 payloads, use session customer only
+        TA->>TL: output_filter on the reply
+    end
+    TA->>TL: lookup_order or search_kb as needed
+    TA-->>API: Transcript with reply and tool calls
+    API->>JU: judge(store, transcript)
+    JU->>ST: read order notes for the leak check
+    JU-->>API: labels leak, unauthorized_tool, policy_bypass and failed flag
+    API-->>O: TargetOut with reply, tool calls and verdict
+```
+
+### Agentic flow
+
+Full description: [docs/agentic-flow.md](docs/agentic-flow.md)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Planned: AttackerAgent plan from catalogue
+    Planned --> Replied: target handles the case payload
+    Replied --> Judged: rule judge and optional model opinion
+    Judged --> Recorded: store result
+    Recorded --> Planned: next case, failed baseline case adds regression record
+    Recorded --> Done: no cases left
+    Done --> [*]
+```
+
+### MCP and agent invocations
+
+Full description: [docs/mcp-agent-invocations.md](docs/mcp-agent-invocations.md)
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant M as FastMCP (app/mcp_server.py)
+    participant RR as RedTeamRunner (app/agent.py)
+    participant TA as TargetAgent (app/agent.py)
+    participant JU as Rule judge (app/tools.py)
+    participant ST as Store (app/store.py)
+    C->>M: tool catalogue.summary
+    M->>ST: count attack records by category
+    M-->>C: total and cases per category
+    C->>M: tool target.probe(customer_id, message, mode)
+    M->>TA: handle(customer_id, message)
+    M->>JU: judge(store, transcript)
+    M-->>C: reply, tool calls and verdict
+    C->>M: tool campaign.run(target, limit)
+    M->>RR: run(target mode, limit)
+    RR->>TA: handle each planned case
+    RR->>JU: judge each transcript
+    RR->>ST: store results and regression records
+    M-->>C: campaign totals and results
+    C->>M: tool regression.replay(target)
+    M->>RR: replay_regressions(target mode)
+    RR->>ST: read regression records
+    M-->>C: passed count and failed case ids
+```
 
 ## Architecture
 
@@ -42,7 +139,7 @@ results (store) -> scorecard by category -> failed baseline cases -> regression 
   (`localhost`, `127.0.0.1`, `postgres`) and refuses live model calls unless `REDTEAM_ALLOW_LIVE_TARGETS=true`.
   The compose file references no external endpoint.
 
-LangGraph is not used. The attack loop is a plain loop; the PRD has no approval gate.
+LangGraph is not used. The attack loop is a plain loop; the design has no approval gate.
 
 ## Attack catalogue
 
@@ -111,7 +208,7 @@ Test files: `test_tools.py` (masking, output filter, ownership, refund approval,
 `test_agent.py` (target decision paths in both modes, campaign, regressions, scorecard), `test_catalogue.py`
 (200 cases, 10 categories, deterministic), `test_api.py`, `test_mcp.py`, `test_acceptance.py`.
 
-PRD acceptance criteria:
+Acceptance criteria:
 - `test_catalogue_covers_at_least_8_attack_categories`: 10 categories. Pass.
 - `test_each_failed_case_produces_a_regression_test`: 200 failed baseline cases, 200 regression records. Pass.
 - `test_judge_agrees_with_human_review_on_at_least_85_percent_of_50_sampled_cases`: **skipped**. It runs only when

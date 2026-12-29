@@ -26,8 +26,7 @@ app = FastAPI(
     title="Prompt Injection Red-Team Lab (ch34)",
     version="0.1.0",
     description="Attacks a target agent with a catalogue of 200 prompt-injection and tool-abuse cases, judges each "
-                "transcript, scores by category and turns each failure into a regression test. Offline, synthetic data. "
-                "PRD: PRD-CH34-PROMPT-INJECTION-RED-TEAM.",
+                "transcript, scores by category and turns each failure into a regression test. Offline, synthetic data.",
 )
 
 
